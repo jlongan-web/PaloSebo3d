@@ -62,12 +62,17 @@ public class PaloSeboClimber : MonoBehaviour
     private float windTimer = 4f;
     private float activeWindDir = 0f;
 
+    private Animator playerAnim;         // <-- NEW: Reference to Character 01's Animator
+    private float climbAnimTimer = 0f;   // <-- NEW: Keeps climbing animation smooth between A/D taps
+
     void Start()
     {
         startY = transform.position.y;
         targetY = startY;
         currentGrip = maxGrip;
         poleRadius = Mathf.Abs(transform.position.z);
+
+        playerAnim = GetComponentInChildren<Animator>(); // <-- NEW: Grab Animator on child Character 01
 
         if (gripSlider != null)
         {
@@ -105,6 +110,7 @@ public class PaloSeboClimber : MonoBehaviour
         HandleClimbingInput();
         ApplyGreaseGravity();
         MoveAndRotateAroundPole();
+        UpdateAnimation();               // <-- NEW: Updates IsClimbing state every frame
         FollowCamera();
         UpdateHUD();
     }
@@ -163,6 +169,7 @@ public class PaloSeboClimber : MonoBehaviour
         if (Input.GetKey(KeyCode.Space))
         {
             isResting = true;
+            climbAnimTimer = 0f;         // <-- NEW: Immediately stop climb animation while resting
             currentGrip += gripRegenRate * Time.deltaTime;
             currentGrip = Mathf.Clamp(currentGrip, 0f, maxGrip);
         }
@@ -195,6 +202,7 @@ public class PaloSeboClimber : MonoBehaviour
             currentGrip -= gripDrainPerClimb * greaseMultiplier;
             currentGrip = Mathf.Max(0f, currentGrip);
             lastClimbKey = keyPressed;
+            climbAnimTimer = 0.35f;      // <-- NEW: Play climbing animation for 0.35s per valid step
 
             if (sfxSource != null && climbClip != null)
                 sfxSource.PlayOneShot(climbClip);
@@ -203,6 +211,7 @@ public class PaloSeboClimber : MonoBehaviour
         {
             targetY -= slipPenalty;
             currentGrip -= gripDrainPerClimb * 0.5f;
+            climbAnimTimer = 0f;         // <-- NEW: Cancel climb animation if player slips
 
             if (sfxSource != null && slipClip != null)
                 sfxSource.PlayOneShot(slipClip);
@@ -231,6 +240,18 @@ public class PaloSeboClimber : MonoBehaviour
 
         transform.position = new Vector3(newX, currentY, newZ);
         transform.rotation = Quaternion.Euler(0f, -currentAngle, 0f);
+    }
+
+    // <-- NEW: Drives PlayerAnimator's IsClimbing boolean
+    void UpdateAnimation()
+    {
+        if (playerAnim == null) return;
+
+        if (climbAnimTimer > 0f)
+            climbAnimTimer -= Time.deltaTime;
+
+        bool isClimbing = climbAnimTimer > 0f && !isResting && currentGrip > 0f;
+        playerAnim.SetBool("IsClimbing", isClimbing);
     }
 
     void FollowCamera()
@@ -271,6 +292,7 @@ public class PaloSeboClimber : MonoBehaviour
     void ShowEndScreen(bool won, string message)
     {
         isFinished = true;
+        if (playerAnim != null) playerAnim.SetBool("IsClimbing", false); // <-- NEW: Stop climbing on win/lose
         if (windAlertText != null) windAlertText.text = "";
 
         if (sfxSource != null)
