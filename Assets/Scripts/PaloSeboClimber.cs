@@ -5,6 +5,17 @@ using TMPro;
 
 public class PaloSeboClimber : MonoBehaviour
 {
+    // Persists across scene reloads so Stage 1 -> 2 -> 3 progresses seamlessly
+    public static int currentStage = 1;
+
+    [Header("Stage Progression & Pole Objects")]
+    public Transform bambooPole;          // Drag PoleRoot here
+    public Transform prizeBag;            // Drag PrizeBag here
+    public GameObject greaseZone2;        // Optional: 2nd grease zone (active on Medium & Hard)
+    public GameObject greaseZone3;        // Optional: 3rd grease zone (active on Hard)
+    public TMP_Text stageText;            // Optional: HUD text showing "STAGE 1: EASY"
+    public TMP_Text actionButtonText;     // Drag RestartButton here
+
     [Header("Climbing Settings")]
     public float climbStepHeight = 0.65f;
     public float smoothClimbSpeed = 12f;
@@ -41,6 +52,7 @@ public class PaloSeboClimber : MonoBehaviour
 
     [Header("Audio")]
     public AudioSource sfxSource;
+    public AudioSource bgMusicSource;
     public AudioClip climbClip;
     public AudioClip slipClip;
     public AudioClip winClip;
@@ -58,12 +70,17 @@ public class PaloSeboClimber : MonoBehaviour
     private bool isFinished = false;
     private bool isResting = false;
     private bool inGreasePatch = false;
+    private bool wonCurrentStage = false;
 
     private float windTimer = 4f;
     private float activeWindDir = 0f;
 
-    private Animator playerAnim;         // <-- NEW: Reference to Character 01's Animator
-    private float climbAnimTimer = 0f;   // <-- NEW: Keeps climbing animation smooth between A/D taps
+    private Animator playerAnim;
+    private float climbAnimTimer = 0f;
+
+    // Stores initial pole Y scale so Stage 2 & 3 scale proportionally
+    private static float basePoleScaleY = -1f;
+    private static float baseGoalHeight = -1f;
 
     void Start()
     {
@@ -72,7 +89,9 @@ public class PaloSeboClimber : MonoBehaviour
         currentGrip = maxGrip;
         poleRadius = Mathf.Abs(transform.position.z);
 
-        playerAnim = GetComponentInChildren<Animator>(); // <-- NEW: Grab Animator on child Character 01
+        playerAnim = GetComponentInChildren<Animator>();
+
+        ConfigureStageDifficulty();
 
         if (gripSlider != null)
         {
@@ -86,18 +105,82 @@ public class PaloSeboClimber : MonoBehaviour
         if (endGamePanel != null)
             endGamePanel.SetActive(false);
 
-        if (startMenuPanel != null)
+        // Show Start Menu only on Stage 1; Stages 2 & 3 launch right into action
+        if (startMenuPanel != null && currentStage == 1)
         {
             startMenuPanel.SetActive(true);
             Time.timeScale = 0f;
         }
         else
         {
+            if (startMenuPanel != null) startMenuPanel.SetActive(false);
             Time.timeScale = 1f;
+            if (bgMusicSource != null && !bgMusicSource.isPlaying)
+                bgMusicSource.Play();
         }
 
         if (cameraTransform == null && Camera.main != null)
             cameraTransform = Camera.main.transform;
+    }
+
+    void ConfigureStageDifficulty()
+    {
+        if (baseGoalHeight < 0f) baseGoalHeight = goalHeight;
+        if (bambooPole != null && basePoleScaleY < 0f)
+            basePoleScaleY = bambooPole.localScale.y;
+
+        string stageLabel = "STAGE 1: EASY";
+        float heightMultiplier = 1.0f;
+
+        if (currentStage == 1)
+        {
+            stageLabel = "STAGE 1: EASY";
+            heightMultiplier = 1.0f;      // 20m
+            timeRemaining = 45f;
+            windPushSpeed = 35f;
+            windInterval = 7f;
+            if (greaseZone2 != null) greaseZone2.SetActive(false);
+            if (greaseZone3 != null) greaseZone3.SetActive(false);
+        }
+        else if (currentStage == 2)
+        {
+            stageLabel = "STAGE 2: MEDIUM";
+            heightMultiplier = 1.6f;      // 32m
+            timeRemaining = 55f;
+            windPushSpeed = 45f;
+            windInterval = 5.5f;
+            if (greaseZone2 != null) greaseZone2.SetActive(true);
+            if (greaseZone3 != null) greaseZone3.SetActive(false);
+        }
+        else
+        {
+            stageLabel = "STAGE 3: HARD";
+            heightMultiplier = 2.25f;     // 45m
+            timeRemaining = 65f;
+            windPushSpeed = 55f;
+            windInterval = 4.5f;
+            if (greaseZone2 != null) greaseZone2.SetActive(true);
+            if (greaseZone3 != null) greaseZone3.SetActive(true);
+        }
+
+        goalHeight = Mathf.Round(baseGoalHeight * heightMultiplier);
+
+        // Stretch the bamboo pole taller
+        if (bambooPole != null)
+        {
+            Vector3 scale = bambooPole.localScale;
+            scale.y = basePoleScaleY * heightMultiplier;
+            bambooPole.localScale = scale;
+        }
+
+        // Snap PrizeBag directly onto the top tip of the pole (20m / 32m / 45m)
+        if (prizeBag != null)
+        {
+            prizeBag.position = new Vector3(0f, goalHeight, 0f);
+        }
+
+        if (stageText != null)
+            stageText.text = stageLabel;
     }
 
     void Update()
@@ -110,7 +193,7 @@ public class PaloSeboClimber : MonoBehaviour
         HandleClimbingInput();
         ApplyGreaseGravity();
         MoveAndRotateAroundPole();
-        UpdateAnimation();               // <-- NEW: Updates IsClimbing state every frame
+        UpdateAnimation();
         FollowCamera();
         UpdateHUD();
     }
@@ -169,7 +252,7 @@ public class PaloSeboClimber : MonoBehaviour
         if (Input.GetKey(KeyCode.Space))
         {
             isResting = true;
-            climbAnimTimer = 0f;         // <-- NEW: Immediately stop climb animation while resting
+            climbAnimTimer = 0f;
             currentGrip += gripRegenRate * Time.deltaTime;
             currentGrip = Mathf.Clamp(currentGrip, 0f, maxGrip);
         }
@@ -202,7 +285,7 @@ public class PaloSeboClimber : MonoBehaviour
             currentGrip -= gripDrainPerClimb * greaseMultiplier;
             currentGrip = Mathf.Max(0f, currentGrip);
             lastClimbKey = keyPressed;
-            climbAnimTimer = 0.35f;      // <-- NEW: Play climbing animation for 0.35s per valid step
+            climbAnimTimer = 0.35f;
 
             if (sfxSource != null && climbClip != null)
                 sfxSource.PlayOneShot(climbClip);
@@ -211,7 +294,7 @@ public class PaloSeboClimber : MonoBehaviour
         {
             targetY -= slipPenalty;
             currentGrip -= gripDrainPerClimb * 0.5f;
-            climbAnimTimer = 0f;         // <-- NEW: Cancel climb animation if player slips
+            climbAnimTimer = 0f;
 
             if (sfxSource != null && slipClip != null)
                 sfxSource.PlayOneShot(slipClip);
@@ -242,7 +325,6 @@ public class PaloSeboClimber : MonoBehaviour
         transform.rotation = Quaternion.Euler(0f, -currentAngle, 0f);
     }
 
-    // <-- NEW: Drives PlayerAnimator's IsClimbing boolean
     void UpdateAnimation()
     {
         if (playerAnim == null) return;
@@ -292,8 +374,13 @@ public class PaloSeboClimber : MonoBehaviour
     void ShowEndScreen(bool won, string message)
     {
         isFinished = true;
-        if (playerAnim != null) playerAnim.SetBool("IsClimbing", false); // <-- NEW: Stop climbing on win/lose
+        wonCurrentStage = won;
+
+        if (playerAnim != null) playerAnim.SetBool("IsClimbing", false);
         if (windAlertText != null) windAlertText.text = "";
+
+        if (bgMusicSource != null)
+            bgMusicSource.Stop();
 
         if (sfxSource != null)
         {
@@ -304,13 +391,43 @@ public class PaloSeboClimber : MonoBehaviour
         if (endGamePanel != null)
         {
             endGamePanel.SetActive(true);
-            if (resultText != null)
+
+            if (won && currentStage < 3)
             {
-                resultText.text = won ? "VICTORY!" : "GAME OVER";
-                resultText.color = won ? Color.green : Color.red;
+                if (resultText != null)
+                {
+                    resultText.text = $"STAGE {currentStage} CLEAR!";
+                    resultText.color = Color.green;
+                }
+                if (reasonText != null)
+                    reasonText.text = $"{message}\nGet ready for a taller pole!";
+                if (actionButtonText != null)
+                    actionButtonText.text = "NEXT STAGE";
             }
-            if (reasonText != null)
-                reasonText.text = message;
+            else if (won && currentStage >= 3)
+            {
+                if (resultText != null)
+                {
+                    resultText.text = "FIESTA CHAMPION!";
+                    resultText.color = Color.yellow;
+                }
+                if (reasonText != null)
+                    reasonText.text = "You conquered all 3 Palo-Sebo stages!";
+                if (actionButtonText != null)
+                    actionButtonText.text = "PLAY AGAIN";
+            }
+            else
+            {
+                if (resultText != null)
+                {
+                    resultText.text = "GAME OVER";
+                    resultText.color = Color.red;
+                }
+                if (reasonText != null)
+                    reasonText.text = message;
+                if (actionButtonText != null)
+                    actionButtonText.text = "TRY AGAIN";
+            }
         }
     }
 
@@ -318,11 +435,24 @@ public class PaloSeboClimber : MonoBehaviour
     {
         if (startMenuPanel != null)
             startMenuPanel.SetActive(false);
+
         Time.timeScale = 1f;
+
+        if (bgMusicSource != null && !bgMusicSource.isPlaying)
+            bgMusicSource.Play();
     }
 
+    // Hooked to RestartButton OnClick: advances stage on win, retries on loss, resets after Stage 3
     public void RestartGame()
     {
+        if (wonCurrentStage)
+        {
+            if (currentStage < 3)
+                currentStage++;
+            else
+                currentStage = 1; // Loop back to Stage 1 after beating Hard
+        }
+
         Time.timeScale = 1f;
         SceneManager.LoadScene(SceneManager.GetActiveScene().name);
     }
@@ -331,7 +461,7 @@ public class PaloSeboClimber : MonoBehaviour
     {
         if (other.gameObject.name == "PrizeBag")
         {
-            ShowEndScreen(true, $"You grabbed the prize with {Mathf.CeilToInt(timeRemaining)}s left!");
+            ShowEndScreen(true, $"Grabbed the prize with {Mathf.CeilToInt(timeRemaining)}s left!");
         }
         else if (other.CompareTag("Grease"))
         {
